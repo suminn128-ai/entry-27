@@ -256,7 +256,7 @@
 ;(async()=>{
 'use strict'
 const find=k=>document.getElementById(k),panel=document.querySelector('main')
-const first=location.hash.slice(1),pins=["c7a962ec3d3ebe50183a5beebb54db9e228b84a6a278a5ea8397c0a75c53d2c8","a79b49e5348bb9c9f9ff4f6d9b1b7b9c9f692b7b300fb867963070f4b9d351fc","1e5d676329d22141a041a018f63ee0faeb9f3357a79a78ddc457b754274b5a70"],version='67e16e2949d64ac415285e0d1431e8012289d7d01e254bf4c7b43492ec168491'
+const first=location.hash.slice(1),pins=["c7a962ec3d3ebe50183a5beebb54db9e228b84a6a278a5ea8397c0a75c53d2c8","a79b49e5348bb9c9f9ff4f6d9b1b7b9c9f692b7b300fb867963070f4b9d351fc","1e5d676329d22141a041a018f63ee0faeb9f3357a79a78ddc457b754274b5a70"],version='c34bc65b4f9f3579a0408c2c092136202375c6eb029b04f554479886d2e6a1fe'
 const digest=async x=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',typeof x==='string'?new TextEncoder().encode(x):x)),v=>v.toString(16).padStart(2,'0')).join('')
 const alertBox=msg=>{panel.textContent=msg}
 const status=msg=>{const node=find('msg');if(node)node.textContent=msg}
@@ -327,14 +327,17 @@ const account=app.auth(),db=app.database()
 await account.setPersistence(firebase.auth.Auth.Persistence.SESSION)
 let loading=false
 function showLogin(){
- panel.innerHTML='<h2>비밀번호 입력</h2><form id="login"><label>비밀번호<input name="code" aria-label="비밀번호" type="password" inputmode="numeric" autocomplete="current-password" required></label><button>입장하기</button></form><div id="msg" role="alert"></div>'
+ panel.innerHTML='<h2>비밀번호 입력</h2><p style="font-size:13px">보안 접속 · 23</p><form id="login"><label>비밀번호<input name="code" aria-label="비밀번호" type="password" inputmode="numeric" autocomplete="current-password" required></label><button>입장하기</button></form><div id="msg" role="alert"></div>'
  find('login').onsubmit=async e=>{
   e.preventDefault()
   const f=e.target,b=f.querySelector('button')
   if(b.disabled)return
   b.disabled=true;status('');b.textContent='확인 중…'
-  try{await account.signInWithEmailAndPassword(id,f.elements.code.value)}
-  catch(e){status(({'auth/network-request-failed':'인터넷 연결을 확인하세요.','auth/too-many-requests':'잠시 후 다시 시도해 주세요.','auth/operation-not-allowed':'로그인 설정을 확인하세요.'})[e.code]||'비밀번호 또는 접속 정보를 확인하세요.')}
+  try{
+   const credential=await account.signInWithEmailAndPassword(id,f.elements.code.value)
+   await enter(credential.user)
+  }
+  catch(e){status(({'auth/network-request-failed':'인터넷 연결을 확인하세요.','auth/too-many-requests':'잠시 후 다시 시도해 주세요.','auth/operation-not-allowed':'로그인 설정을 확인하세요.'})[e.code]||'로그인 실패 · '+(e.code||'비밀번호 또는 접속 정보를 확인하세요.'))}
   finally{f.reset();b.disabled=false;b.textContent='입장하기'}
  }
 }
@@ -357,7 +360,7 @@ function openScreen(user,data){
 }
 function install(user){
  panel.innerHTML='<h2>첫 설정</h2><p>제작진 PC에서 압축을 푼 폴더의 <b>screen.bin</b>을 선택해 주세요. 이 프로젝트에 비공개 화면을 한 번만 저장합니다.</p><label>화면 파일<input type="file" id="package" accept=".bin"></label><div id="msg" role="alert"></div><button id="exit">로그아웃</button>'
- find('exit').onclick=()=>account.signOut()
+ find('exit').onclick=()=>account.signOut().then(()=>location.reload())
  find('package').onchange=async e=>{
   const f=e.target.files[0]
   if(!f)return
@@ -373,27 +376,36 @@ function install(user){
   }catch(e){field.disabled=false;field.value='';status(e.message==='file'?'같은 버전의 screen.bin 파일을 선택하세요.':e.message==='browser'?'최신 Chrome 또는 Edge에서 열어 주세요.':'연결과 저장 권한을 확인해 주세요.')}
  }
 }
-const detach=account.onAuthStateChanged(async user=>{
+async function enter(user){
  if(!user){loading=false;showLogin();return}
  if(loading)return
  loading=true
  try{
-  if(await digest(user.uid)!==userSeal){await account.signOut();return}
-  alertBox('접속 중입니다.')
-  const raw=(await object.get()).val()
+  alertBox('로그인 성공 · 계정 확인 중')
+  if(await digest(user.uid)!==userSeal){
+   await account.signOut(); loading=false;showLogin()
+   status('A01 · 로그인 계정과 링크의 UID가 다릅니다. Firebase 프로젝트와 해당 계정의 UID를 확인하세요.');return
+  }
+  alertBox('로그인 성공 · 화면 불러오는 중')
+  let alarm
+  const raw=await Promise.race([object.get().then(r=>r.val()),new Promise((_,reject)=>{alarm=setTimeout(()=>reject(Error('timeout')),30000)})]).finally(()=>clearTimeout(alarm))
   if(!raw){
    if(which===0)return install(user)
    panel.innerHTML='<h2>준비 중입니다.</h2><p>담당자가 첫 설정을 완료한 후 다시 시도해 주세요.</p><button id="retry">새로고침</button><button id="exit">로그아웃</button>'
-   find('retry').onclick=()=>location.reload();find('exit').onclick=()=>account.signOut();return
+   find('retry').onclick=()=>location.reload();find('exit').onclick=()=>account.signOut().then(()=>location.reload());return
   }
   const bytes=Uint8Array.from(atob(raw),ch=>ch.charCodeAt(0))
   const data=await unpack(bytes)
-  detach();openScreen(user,data)
+  openScreen(user,data)
  }catch(e){
   panel.innerHTML='<h2>화면을 열 수 없습니다.</h2><p id="reason"></p><button id="exit">로그아웃</button>'
-  find('reason').textContent=e.message==='browser'?'최신 Chrome 또는 Edge로 접속해 주세요.':'연결 상태, 배포 버전과 접근 권한을 확인해 주세요.'
+  find('reason').textContent=e.message==='browser'?'최신 Chrome 또는 Edge로 접속해 주세요.':e.message==='timeout'?'D02 · 연결 시간이 초과됐습니다. 다른 네트워크에서 다시 열어 주세요.':/permission|denied/i.test(e.code+' '+e.message)?'D01 · 데이터베이스 접근이 거절됐습니다. Realtime Database 규칙과 프로젝트를 확인하세요.':'D03 · 화면 파일 및 연결 상태를 확인하세요. '+(e.code||'')
   find('exit').onclick=()=>account.signOut().then(()=>location.reload())
  }
+}
+const initial=await new Promise((resolve,reject)=>{
+ const stop=account.onAuthStateChanged(user=>{stop();resolve(user)},reject)
 })
+await enter(initial)
 })().catch(()=>{document.querySelector('main').textContent='접속 주소와 인터넷 연결을 확인해 주세요.'})
 </script></body></html>
